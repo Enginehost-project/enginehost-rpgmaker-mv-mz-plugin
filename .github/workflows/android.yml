@@ -1,26 +1,14 @@
 name: Build Enginehost bundle
 
 on:
-  push:
-    branches: ["plugin/**"]
-  pull_request:
   workflow_dispatch:
     inputs:
       publish:
-        description: >-
-          Promote this build to a GitHub Release on the chosen channel. Stable is
-          for a bundle that has been used with real games on hardware; testing
-          for one that runs games but has not been lived with. Every push
-          already publishes to the unstable channel by itself.
+        description: Publish the signed exact channel build
         type: boolean
         default: false
-      channel:
-        description: "Release channel for a promoted build"
-        type: choice
-        options: [stable, testing]
-        default: stable
-      tag:
-        description: "Release tag (default: derived from the bundle id; testing adds -testing)"
+      device-evidence:
+        description: Real device/game verification for stable publication
         type: string
         default: ""
 permissions:
@@ -33,7 +21,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  line:
+    if: github.ref == 'refs/heads/unstable' || github.ref == 'refs/heads/testing' || github.ref == 'refs/heads/stable'
+    uses: ./.github/workflows/plugin-line.yml
+
   bundle:
+    needs: line
     # Builds and packs the payload. No signing key and no write token here:
     # Gradle, its plugins and the third-party actions below run in this job
     # (Enginehost docs/security/2026-09-24-ci-supply-chain.md).
@@ -78,53 +71,29 @@ jobs:
           if-no-files-found: error
 
   sign:
-    # Enginehost's one signing mechanism, pinned by commit: the key never
-    # shares a runner with the build.
     needs: bundle
     permissions:
       contents: read
-    uses: Enginehost-project/enginehost/.github/workflows/sign-engine-bundle.yml@2ed281661659807afc01f71a72fe4ed29866c48e
+    uses: Enginehost-project/enginehost/.github/workflows/sign-engine-bundle.yml@00441f9da6fb70a20fa0e0a1b8eaee38af3100c5
     with:
-      tooling-sha: 2ed281661659807afc01f71a72fe4ed29866c48e
+      tooling-sha: 00441f9da6fb70a20fa0e0a1b8eaee38af3100c5
       unsigned-artifact: enginehost-rpgmaker-mv-mz-v1-unsigned
       bundle: dev.enginehost.rpgmaker.mv-mz.v1.enginehost.tar.xz
       artifact-name: enginehost-rpgmaker-mv-mz-v1
+      channel: ${{ github.ref_name }}
     secrets:
       ENGINEHOST_CERTIFICATE_KEY_PEM: ${{ secrets.ENGINEHOST_CERTIFICATE_KEY_PEM }}
 
   publish:
-    # Promotion is deliberate: a manual dispatch names the channel. Stable
-    # means used with real games on hardware; testing means it runs games
-    # but has not been lived with. Enginehost offers each person the channel
-    # they chose in Settings and every steadier one. The release logic lives
-    # once, in Enginehost-project/enginehost (mytop-project/tracker#196).
     needs: sign
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish }}
+    if: inputs.publish && github.server_url == 'https://github.com' && (github.ref == 'refs/heads/unstable' || github.ref == 'refs/heads/testing' || github.ref == 'refs/heads/stable')
     permissions:
       contents: write
-    uses: Enginehost-project/enginehost/.github/workflows/publish-engine-bundle.yml@2ed281661659807afc01f71a72fe4ed29866c48e
+    uses: Enginehost-project/enginehost/.github/workflows/publish-immutable-engine-channel.yml@00441f9da6fb70a20fa0e0a1b8eaee38af3100c5
     with:
-      tooling-sha: 2ed281661659807afc01f71a72fe4ed29866c48e
+      tooling-sha: 00441f9da6fb70a20fa0e0a1b8eaee38af3100c5
       artifact-name: enginehost-rpgmaker-mv-mz-v1
-      channel: ${{ inputs.channel }}
-      tag: ${{ inputs.tag }}
-    secrets:
-      PLATFORMS_DISPATCH_TOKEN: ${{ secrets.PLATFORMS_DISPATCH_TOKEN }}
-
-  unstable:
-    # Every green push that produced a signed bundle is published as-is on
-    # the unstable channel, replacing the previous one, so a person who opted
-    # into unstable in Enginehost sees each build the moment CI is done with
-    # it, and the build also gets its permanent history release. Branches
-    # whose build makes no bundle publish nothing.
-    needs: sign
-    if: ${{ github.event_name == 'push' }}
-    permissions:
-      contents: write
-    uses: Enginehost-project/enginehost/.github/workflows/publish-engine-bundle.yml@2ed281661659807afc01f71a72fe4ed29866c48e
-    with:
-      tooling-sha: 2ed281661659807afc01f71a72fe4ed29866c48e
-      artifact-name: enginehost-rpgmaker-mv-mz-v1
-      channel: unstable
+      channel: ${{ github.ref_name }}
+      device-evidence: ${{ inputs.device-evidence }}
     secrets:
       PLATFORMS_DISPATCH_TOKEN: ${{ secrets.PLATFORMS_DISPATCH_TOKEN }}
