@@ -1,17 +1,42 @@
-name: Plugin line
-
-# A line is exactly its upstream commit + plugin-core, both pinned in
-# enginehost/line.json (Droidtop/tracker#324). The check lives once, in
-# Droidtop/droidtop-platforms, pinned by commit; tool-ref names the same commit.
+name: Verify composed release line
 on:
   push:
-    branches: [plugin-core, "plugin/**"]
-
+    branches: [develop, unstable, testing, stable]
+  workflow_call:
 permissions:
   contents: read
-
 jobs:
   line:
-    uses: Droidtop/droidtop-platforms/.github/workflows/plugin-line-check.yml@c06bcd29e474718898a02f293d2259b17553d900
-    with:
-      tool-ref: c06bcd29e474718898a02f293d2259b17553d900
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          path: plugin
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: mytop-project/oniidroid-platforms
+          ref: 21184d286186519165dd4528bcd34c48d744f4fa
+          path: tools
+          persist-credentials: false
+          sparse-checkout: tools/plugin_line.py
+          sparse-checkout-cone-mode: false
+      - name: Verify the exact wrapper or composed release branch
+        working-directory: plugin
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          case "$GITHUB_REF" in
+            refs/heads/develop)
+              python3 ../tools/tools/plugin_line.py status --core "$GITHUB_SHA" --fetch origin
+              ;;
+            refs/heads/unstable|refs/heads/testing|refs/heads/stable)
+              git rev-parse --verify origin/develop
+              python3 ../tools/tools/plugin_line.py check --line "$GITHUB_SHA" --core origin/develop --fetch origin
+              ;;
+            *)
+              echo "Not a designated release or wrapper branch" >&2
+              exit 1
+              ;;
+          esac
